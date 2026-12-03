@@ -2,7 +2,7 @@
 
 Windows 上的米哈游 Unity 资源浏览与导出工具。打开原神 BLK 或崩坏：星穹铁道 BLOCK 文件，就能在主窗口浏览资源名称、容器路径和类型，点选后读取对应资源进行预览。本版由 **MoYiJiangNan** 基于 AnimeStudio 开发。[作者主页](https://github.com/Dongyifengs) · [上游项目](https://github.com/Escartem/AnimeStudio)
 
-[下载与运行](#下载与运行) · [批量浏览](#批量浏览) · [性能对比](#性能对比) · [源码构建](#building)
+[下载与运行](#下载与运行) · [批量浏览](#批量浏览) · [大文件导入原理](#大文件导入原理) · [性能对比](#性能对比) · [源码构建](#building)
 
 ## 下载与运行
 
@@ -19,6 +19,22 @@ Windows 上的米哈游 Unity 资源浏览与导出工具。打开原神 BLK 或
 ```powershell
 .\HoYoStudio.CLI.exe .\input .\output --game GI --types Texture2D,Sprite --export_type convert
 ```
+
+## 大文件导入原理
+
+HoYoStudio 的桌面端使用 C#、.NET 和 WinForms。打开原神 BLK 或崩铁 BLOCK 时，“可以浏览列表”和“可以预览某项资源”是两个不同的时刻。程序先为整批文件建立 SQLite 目录，再为用户点选的资源读取实际内容。以查找一张纹理为例，整个过程分为以下几步。
+
+1. **解压包，控制副本数。** 上游 Blb3 读取器先创建能容纳整个解压包的 `MemoryStream`，然后为各个包内文件分别创建流并调用 `CopyTo`。复制期间，整包缓冲区和已复制的文件同时占用内存。假设一个包解压后为 200 MiB，其中一个条目占 150 MiB，仅这两份数据就可能同时占用约 350 MiB。HoYoStudio 按**单个包解压后的总大小**选择存储方式。16 MiB 以内使用共享字节数组，各条目按偏移和长度建立只读视图；超过 16 MiB 则顺序写入临时文件，每个条目通过 `BoundedStream` 读取同一文件内自己的区间。解压器仍需工作缓冲区，16 MiB 是切换存储方式的阈值。[上游 Blb3 读取器](https://github.com/Escartem/AnimeStudio/blob/76234e9f6f5a839504f41f9612719529fe2309a5/AnimeStudio/BlbFile.cs) · [当前实现](AnimeStudio/BundleFile.cs)
+
+2. **扫描阶段只做建立目录所需的解析。** 扫描器逐文件工作，在每个内部资源包处理完成后写出名称记录并释放流。对于 Texture2D、Mesh、AudioClip 等类型，读取序列化名称即可列出条目；为了恢复容器路径和关联名称，仍会解析 AssetBundle、IndexObject 等结构。名称扫描跳过内容哈希，也跳过 MiHoYoBinData 的完整二进制载荷。压缩包仍需解密、解压，像素解码、网格预览等工作则留到点选资源时。每批最多 500 个块文件，实际逐个处理。[扫描与名称解析](AnimeStudio/AssetsHelper.cs)
+
+3. **把目录写到磁盘。** 每条 SQLite 记录保存名称、容器路径、类型、源文件、块偏移和 PathID。写入时复用一条预编译的参数化 INSERT，每 4,096 条提交一次事务。这样既减少了逐行提交的开销，也让程序在写完当前包的记录后即可释放相应对象。临时目录可以在设置中更换，大包的导入速度也会受到该磁盘读写速度的影响。[索引表与事务](AnimeStudio/AssetNameIndex.cs)
+
+4. **让几十万项列表按屏幕需要取数。** WinForms 的 `ListView.VirtualMode` 允许界面先设置总行数，再按需提供指定行。HoYoStudio 一次缓存相邻的 256 条记录。例如滚动到第 80 万项时，程序按 SQLite 行号定位对应区间，无需先创建前面 79 万多个列表项。按类型或名称筛选时，SQLite 会生成匹配行号表，筛选本身仍有查询成本。[虚拟列表与分页缓存](AnimeStudio.GUI/AssetNameBrowser.cs)
+
+5. **点选时按位置回读。** 用户点选纹理后，程序从索引取得源文件和块偏移，定位到包含该纹理的资源包，再用 PathID 和类型匹配目标对象并生成预览。首次点开大纹理时仍有读取、解压和解码的等待，但打开目录时无需为所有候选纹理支付这部分成本。[块偏移定位](AnimeStudio/AssetsManager.cs) · [主窗口加载与预览](AnimeStudio.GUI/MainForm.cs)
+
+这些改动的收益随输入而变化。小批文件能够轻松放进内存时，创建 SQLite 索引反而可能多花几十毫秒；大包让原版无法分配下一块内存时，避免整包复制和及时释放已扫描内容，决定了整批任务能否完成。下方数据测量的是完整导入流程，尚未分别测量每项技术单独贡献的时间。
 
 ## 性能对比
 
