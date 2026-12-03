@@ -14,10 +14,13 @@ namespace AnimeStudio.GUI
             var appAssembly = typeof(Program).Assembly.GetName();
             var productName = appAssembly.Name;
             var productVer = appAssembly.Version.ToString();
-            Text += " " + productName;
-            productTitleLabel.Text = productName;
+            Text = "关于 HoYoStudio";
+            productTitleLabel.Text = "HoYoStudio";
+            var forkLink = new LinkLabel { Text = "HoYoStudio 项目主页", AutoSize = true, Anchor = AnchorStyles.Left };
+            forkLink.LinkClicked += (_, _) => Process.Start(new ProcessStartInfo("https://github.com/dongyifengs/HoYoStudio") { UseShellExecute = true });
+            tableLayoutPanel1.Controls.Add(forkLink, 2, 3);
             productVersionLabel.Text = $"v{productVer} [{arch}]";
-            productNamelabel.Text = productName;
+            productNamelabel.Text = "AnimeStudio";
             modVersionLabel.Text = productVer;
 
             licenseRichTextBox.Text = GetLicenseText();

@@ -75,9 +75,9 @@ namespace AnimeStudio
             };
             Logger.Verbose($"Header: {m_Header}");
             ReadBlocksInfoAndDirectory(reader);
-            using var blocksStream = CreateBlocksStream(reader.FullPath);
+            using var blocksStream = BundleFile.CreateBlocksStream(m_BlocksInfo.Sum(block => (long)block.uncompressedSize));
             ReadBlocks(reader, blocksStream);
-            ReadFiles(blocksStream, reader.FullPath);
+            fileList = BundleFile.ReadEntries(blocksStream, m_DirectoryInfo);
             m_Header.size = 8 + m_Header.compressedBlocksInfoSize + m_BlocksInfo.Sum(x => x.compressedSize);
             while (reader.PeekChar() == '\0')
             {
@@ -156,18 +156,6 @@ namespace AnimeStudio
             }    
         }
 
-        private Stream CreateBlocksStream(string path)
-        {
-            Stream blocksStream;
-            var uncompressedSizeSum = (int)m_BlocksInfo.Sum(x => x.uncompressedSize);
-            Logger.Verbose($"Total size of decompressed blocks: 0x{uncompressedSizeSum:X8}");
-            if (uncompressedSizeSum >= int.MaxValue)
-                blocksStream = new FileStream(path + ".temp", FileMode.Create, FileAccess.ReadWrite, FileShare.None, 4096, FileOptions.DeleteOnClose);
-            else
-                blocksStream = new MemoryStream(uncompressedSizeSum);
-            return blocksStream;
-        }
-
         private void ReadBlocks(EndianBinaryReader reader, Stream blocksStream)
         {
             foreach (var blockInfo in m_BlocksInfo)
@@ -228,32 +216,6 @@ namespace AnimeStudio
             {
                 Logger.Error($"Decompression failed: {ex.Message}");
                 throw;
-            }
-        }
-
-        private void ReadFiles(Stream blocksStream, string path)
-        {
-            Logger.Verbose($"Writing files from blocks stream...");
-
-            fileList = new List<StreamFile>();
-            for (int i = 0; i < m_DirectoryInfo.Count; i++)
-            {
-                var node = m_DirectoryInfo[i];
-                var file = new StreamFile();
-                fileList.Add(file);
-                file.path = node.path;
-                file.fileName = Path.GetFileName(node.path);
-                if (node.size >= int.MaxValue)
-                {
-                    var extractPath = path + "_unpacked" + Path.DirectorySeparatorChar;
-                    Directory.CreateDirectory(extractPath);
-                    file.stream = new FileStream(extractPath + file.fileName, FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite);
-                }
-                else
-                    file.stream = new MemoryStream((int)node.size);
-                blocksStream.Position = node.offset;
-                blocksStream.CopyTo(file.stream, node.size);
-                file.stream.Position = 0;
             }
         }
 

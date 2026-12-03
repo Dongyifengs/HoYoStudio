@@ -541,5 +541,11 @@ namespace AnimeStudio.GUI.Properties {
                 this["useBundleContainerName"] = value;
             }
         }
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("")]
+        public string temporaryDirectory {
+            get => (string)this["temporaryDirectory"];
+            set => this["temporaryDirectory"] = value;
+        }
     }
 }

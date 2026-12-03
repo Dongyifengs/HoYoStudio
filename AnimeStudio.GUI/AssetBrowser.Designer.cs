@@ -216,7 +216,7 @@ namespace AnimeStudio.GUI
             sourceTextBox.Location = new System.Drawing.Point(462, 6);
             sourceTextBox.Margin = new Padding(6);
             sourceTextBox.Name = "sourceTextBox";
-            sourceTextBox.PlaceholderText = "Source";
+            sourceTextBox.PlaceholderText = "来源文件";
             sourceTextBox.Size = new System.Drawing.Size(216, 39);
             sourceTextBox.TabIndex = 6;
             sourceTextBox.KeyPress += SourceTextBox_KeyPress;
@@ -228,7 +228,7 @@ namespace AnimeStudio.GUI
             pathTextBox.Location = new System.Drawing.Point(690, 6);
             pathTextBox.Margin = new Padding(6);
             pathTextBox.Name = "pathTextBox";
-            pathTextBox.PlaceholderText = "PathID";
+            pathTextBox.PlaceholderText = "路径 ID";
             pathTextBox.Size = new System.Drawing.Size(216, 39);
             pathTextBox.TabIndex = 7;
             pathTextBox.KeyPress += PathTextBox_KeyPress;
@@ -240,7 +240,7 @@ namespace AnimeStudio.GUI
             nameTextBox.Location = new System.Drawing.Point(6, 6);
             nameTextBox.Margin = new Padding(6);
             nameTextBox.Name = "nameTextBox";
-            nameTextBox.PlaceholderText = "Name";
+            nameTextBox.PlaceholderText = "资源名称";
             nameTextBox.Size = new System.Drawing.Size(216, 39);
             nameTextBox.TabIndex = 4;
             nameTextBox.KeyPress += NameTextBox_KeyPress;
@@ -252,7 +252,7 @@ namespace AnimeStudio.GUI
             containerTextBox.Location = new System.Drawing.Point(234, 6);
             containerTextBox.Margin = new Padding(6);
             containerTextBox.Name = "containerTextBox";
-            containerTextBox.PlaceholderText = "Container";
+            containerTextBox.PlaceholderText = "容器路径";
             containerTextBox.Size = new System.Drawing.Size(216, 39);
             containerTextBox.TabIndex = 5;
             containerTextBox.KeyPress += ContainerTextBox_KeyPress;
@@ -266,7 +266,7 @@ namespace AnimeStudio.GUI
             searchBtn.Name = "searchBtn";
             searchBtn.Size = new System.Drawing.Size(211, 55);
             searchBtn.TabIndex = 10;
-            searchBtn.Text = "Search";
+            searchBtn.Text = "搜索";
             searchBtn.UseVisualStyleBackColor = false;
             searchBtn.Click += searchBtn_Click;
             // 
@@ -277,7 +277,7 @@ namespace AnimeStudio.GUI
             hashTextBox.Location = new System.Drawing.Point(1146, 6);
             hashTextBox.Margin = new Padding(6);
             hashTextBox.Name = "hashTextBox";
-            hashTextBox.PlaceholderText = "Hash";
+            hashTextBox.PlaceholderText = "哈希值";
             hashTextBox.Size = new System.Drawing.Size(210, 39);
             hashTextBox.TabIndex = 8;
             hashTextBox.KeyPress += HashTextBox_KeyPress;

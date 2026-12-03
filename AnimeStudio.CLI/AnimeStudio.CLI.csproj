@@ -1,9 +1,14 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <AssemblyName>HoYoStudio.CLI</AssemblyName>
+    <RootNamespace>AnimeStudio.CLI</RootNamespace>
+    <Product>HoYoStudio</Product>
+    <Company>MoYiJiangNan</Company>
+    <Authors>MoYiJiangNan</Authors>
     <OutputType>Exe</OutputType>
 	<TargetFrameworks>net9.0-windows;net10.0-windows</TargetFrameworks>
 	<ApplicationIcon>Resources\as.ico</ApplicationIcon>
-	<Copyright>Copyright © Escartem 2024-2026; Copyright © Razmoth 2022-2024; Copyright © Perfare 2018-2022</Copyright>
+	<Copyright>Copyright © MoYiJiangNan; Copyright © Escartem 2024-2026; Copyright © Razmoth 2022-2024; Copyright © Perfare 2018-2022</Copyright>
 	<RuntimeIdentifier>win-x64</RuntimeIdentifier>
 	<AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
   </PropertyGroup>

@@ -319,9 +319,15 @@ namespace AnimeStudio.GUI
             Logger.Info($"Loading {objectCount} objects from {assetsManager.assetsFileList.Count} files.");
             var assetBundleName = "";
 
-            var fastAssetItemFilterData = new HashSet<AssetFilterDataItem>(assetsManager.FilterData.Items, new AssetFilterDataItemEqualityComparer());
+            var filters = assetsManager.FilterData.Items;
+            var indexed = filters.Where(item => item.FromNameIndex)
+                .GroupBy(item => Path.GetFullPath(item.Source), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(group => group.Key, group => group.Select(item => (item.Offset, item.PathID, item.Type)).ToHashSet(),
+                    StringComparer.OrdinalIgnoreCase);
+            var legacy = new HashSet<AssetFilterDataItem>(filters.Where(item => !item.FromNameIndex), new AssetFilterDataItemEqualityComparer());
             foreach (var assetsFile in assetsManager.assetsFileList)
             {
+                indexed.TryGetValue(assetsFile.originalPath ?? assetsFile.fullName, out var selected);
                 foreach (var asset in assetsFile.Objects)
                 {
                     if (assetsManager.tokenSource.IsCancellationRequested)
@@ -330,17 +336,12 @@ namespace AnimeStudio.GUI
                         return (string.Empty, Array.Empty<TreeNode>().ToList());
                     }
 
-                    var assetItem = new AssetItem(asset);
+                    bool selectedByLocation = selected?.Contains((assetsFile.offset, asset.m_PathID, asset.type)) == true;
+                    if (filters.Count > 0 && !selectedByLocation && asset is not AssetBundle && asset is not ResourceManager &&
+                        !legacy.Contains(new AssetFilterDataItem { Name = asset.Name, PathID = asset.m_PathID, Type = asset.type }))
+                        continue;
 
-                    if (asset is not AssetBundle && asset is not ResourceManager)
-                    {
-                        if (fastAssetItemFilterData.Count > 0 && !fastAssetItemFilterData.Contains(new AssetFilterDataItem { Source = assetItem.SourceFile.fullName, Name = assetItem.Text, PathID = assetItem.m_PathID, Type = assetItem.Type }))
-                        {
-                            Logger.Verbose($"Skipped {(assetItem.Text.Length > 0 ? assetItem.Text : "an asset")} because filter data was set and it was missing from it");
-                            continue;
-                        }
-                    }
-                    
+                    var assetItem = new AssetItem(asset);
                     objectAssetItemDic.Add(asset, assetItem);
                     assetItem.UniqueID = "#" + i;
                     var exportable = false;
@@ -438,7 +439,7 @@ namespace AnimeStudio.GUI
                     {
                         assetItem.Text = assetItem.TypeString + assetItem.UniqueID;
                     }
-                    if (Properties.Settings.Default.displayAll || exportable)
+                    if (Properties.Settings.Default.displayAll || exportable || selectedByLocation)
                     {
                         exportableAssets.Add(assetItem);
                     }
@@ -452,9 +453,8 @@ namespace AnimeStudio.GUI
                     Logger.Info("Processing asset names has been cancelled !!");
                     return (string.Empty, Array.Empty<TreeNode>().ToList());
                 }
-                if (pptr.TryGet<MiHoYoBinData>(out var obj))
+                if (pptr.TryGet<MiHoYoBinData>(out var obj) && objectAssetItemDic.TryGetValue(obj, out var assetItem))
                 {
-                    var assetItem = objectAssetItemDic[obj];
                     if (int.TryParse(name, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var hash))
                     {
                         assetItem.Text = name;
@@ -519,17 +519,6 @@ namespace AnimeStudio.GUI
                         {
                             Logger.Info("Building tree structure been cancelled !!");
                             return (string.Empty, Array.Empty<TreeNode>().ToList());
-                        }
-
-                        var assetItem = new AssetItem(obj);
-
-                        if (obj is not GameObject)
-                        {
-                            if (fastAssetItemFilterData.Count > 0 && !fastAssetItemFilterData.Contains(new AssetFilterDataItem { Source = assetItem.SourceFile.fullName, Name = assetItem.Text, PathID = assetItem.m_PathID, Type = assetItem.Type }))
-                            {
-                                Logger.Verbose($"Skipped {(assetItem.Text.Length > 0 ? assetItem.Text : "an asset")} because filter data was set and it was missing from it");
-                                continue;
-                            }
                         }
 
                         if (obj is GameObject m_GameObject)
@@ -776,6 +765,21 @@ namespace AnimeStudio.GUI
             });
         }
 
+        internal static void WriteListEntry(XmlWriter writer, AssetItem asset)
+        {
+            writer.WriteStartElement("Asset");
+            writer.WriteElementString("Name", asset.Text);
+            writer.WriteElementString("Container", asset.Container);
+            writer.WriteStartElement("Type");
+            writer.WriteAttributeString("id", ((int)asset.Type).ToString());
+            writer.WriteValue(asset.TypeString);
+            writer.WriteEndElement();
+            writer.WriteElementString("PathID", asset.m_PathID.ToString());
+            writer.WriteElementString("Source", asset.SourceFile.fullName);
+            writer.WriteElementString("Size", asset.FullSize.ToString());
+            writer.WriteEndElement();
+        }
+
         public static Task ExportAssetsList(string savePath, List<AssetItem> toExportAssets, ExportListType exportListType)
         {
             return Task.Run(() =>
@@ -797,17 +801,7 @@ namespace AnimeStudio.GUI
                             writer.WriteAttributeString("createdAt", DateTime.UtcNow.ToString("s"));
                             foreach (var asset in toExportAssets)
                             {
-                                writer.WriteStartElement("Asset");
-                                writer.WriteElementString("Name", asset.Name);
-                                writer.WriteElementString("Container", asset.Container);
-                                writer.WriteStartElement("Type");
-                                writer.WriteAttributeString("id", ((int)asset.Type).ToString());
-                                writer.WriteValue(asset.TypeString);
-                                writer.WriteEndElement();
-                                writer.WriteElementString("PathID", asset.m_PathID.ToString());
-                                writer.WriteElementString("Source", asset.SourceFile.fullName);
-                                writer.WriteElementString("Size", asset.FullSize.ToString());
-                                writer.WriteEndElement();
+                                WriteListEntry(writer, asset);
                             }
                             writer.WriteEndElement();
                             writer.WriteEndDocument();

@@ -13,7 +13,7 @@ namespace AnimeStudio.GUI
     partial class GameSelector : Form
     {
         #region Games
-        static readonly List<GameType[]> HoyoGames = new List<GameType[]>
+        internal static readonly List<GameType[]> HoyoGames = new List<GameType[]>
         {
             new[] { GameType.GI, GameType.GI_Pack, GameType.GI_CB1, GameType.GI_CB2, GameType.GI_CB3, GameType.GI_CB3Pre },
             new[] { GameType.BH3, GameType.BH3Pre, GameType.BH3PrePre },
@@ -23,6 +23,8 @@ namespace AnimeStudio.GUI
             new[] { GameType.HYG_CB1 },
             new[] { GameType.TOT },
         };
+
+        internal static bool IsSupported(GameType type) => HoyoGames.Any(group => group.Contains(type));
 
         static readonly Game[] UnityGames = GameManager.GetGames().Where(x => x.Category == GameCategory.Unity).ToArray();
 
@@ -36,6 +38,11 @@ namespace AnimeStudio.GUI
         {
             InitializeComponent();
             _parent = parent;
+            gameTypeCombo.SelectedIndex = 0;
+            gameCombo.SelectedIndex = 0;
+            hoyoCombo.SelectedIndex = 0;
+            panel1.Visible = false;
+            label4.Visible = false;
         }
 
         private void gameTypeCombo_SelectedIndexChanged(object sender, EventArgs e)
@@ -50,7 +57,7 @@ namespace AnimeStudio.GUI
             switch (gameTypeCombo.SelectedIndex)
             {
                 case 0:
-                    gameCombo.Items.AddRange(["Genshin Impact", "Honkai Impact 3rd", "Honkai: Star Rail", "Zenless Zone Zero", "Nexus Anima", "Petit Planet", "Tears of Themis"]);
+                    gameCombo.Items.AddRange(["原神", "崩坏3", "崩坏：星穹铁道", "绝区零", "Nexus Anima", "Petit Planet", "未定事件簿"]);
                     break;
                 case 1:
                     gameCombo.Items.AddRange(OtherGames.Select(g => g.DisplayName).ToArray());

@@ -1,6 +1,6 @@
 {
-  "projectName": "AnimeStudio",
-  "projectOwner": "Escartem",
+  "projectName": "HoYoStudio",
+  "projectOwner": "Dongyifengs",
   "repoType": "github",
   "repoHost": "https://github.com",
   "files": [
@@ -264,6 +264,16 @@
       "profile": "https://github.com/Hellyon",
       "contributions": [
         "bug"
+      ]
+    },
+    {
+      "login": "Dongyifengs",
+      "name": "MoYiJiangNan",
+      "avatar_url": "https://avatars.githubusercontent.com/u/62745541?v=4",
+      "profile": "https://github.com/Dongyifengs",
+      "contributions": [
+        "code",
+        "doc"
       ]
     }
   ],

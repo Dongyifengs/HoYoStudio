@@ -127,7 +127,7 @@
             gameTypeCombo.Anchor = System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Left | System.Windows.Forms.AnchorStyles.Right;
             gameTypeCombo.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList;
             gameTypeCombo.FormattingEnabled = true;
-            gameTypeCombo.Items.AddRange(new object[] { "Hoyo game", "Encrypted game (pick if unsure)", "Other" });
+            gameTypeCombo.Items.AddRange(new object[] { "米哈游游戏" });
             gameTypeCombo.Location = new System.Drawing.Point(81, 24);
             gameTypeCombo.Margin = new System.Windows.Forms.Padding(5, 5, 5, 5);
             gameTypeCombo.Name = "gameTypeCombo";
@@ -168,7 +168,7 @@
             label3.Name = "label3";
             label3.Size = new System.Drawing.Size(390, 106);
             label3.TabIndex = 4;
-            label3.Text = "Game version (Hoyo only) :";
+            label3.Text = "游戏版本：";
             label3.TextAlign = System.Drawing.ContentAlignment.MiddleCenter;
             // 
             // label1
@@ -181,7 +181,7 @@
             label1.Name = "label1";
             label1.Size = new System.Drawing.Size(390, 106);
             label1.TabIndex = 0;
-            label1.Text = "Game type :";
+            label1.Text = "游戏类型：";
             label1.TextAlign = System.Drawing.ContentAlignment.MiddleCenter;
             // 
             // label2
@@ -194,7 +194,7 @@
             label2.Name = "label2";
             label2.Size = new System.Drawing.Size(390, 106);
             label2.TabIndex = 1;
-            label2.Text = "Game :";
+            label2.Text = "游戏：";
             label2.TextAlign = System.Drawing.ContentAlignment.MiddleCenter;
             // 
             // confirmBtn
@@ -206,7 +206,7 @@
             confirmBtn.Name = "confirmBtn";
             confirmBtn.Size = new System.Drawing.Size(659, 54);
             confirmBtn.TabIndex = 9;
-            confirmBtn.Text = "Confirm";
+            confirmBtn.Text = "确定";
             confirmBtn.UseVisualStyleBackColor = false;
             confirmBtn.Click += confirmBtn_Click;
             // 
@@ -218,7 +218,7 @@
             cancelBtn.Name = "cancelBtn";
             cancelBtn.Size = new System.Drawing.Size(390, 54);
             cancelBtn.TabIndex = 8;
-            cancelBtn.Text = "Cancel";
+            cancelBtn.Text = "取消";
             cancelBtn.UseVisualStyleBackColor = false;
             // 
             // panel3
@@ -259,7 +259,7 @@
             MinimumSize = new System.Drawing.Size(1121, 597);
             Name = "GameSelector";
             StartPosition = System.Windows.Forms.FormStartPosition.CenterParent;
-            Text = "Game Select";
+            Text = "选择游戏";
             tableLayoutPanel1.ResumeLayout(false);
             tableLayoutPanel1.PerformLayout();
             panel1.ResumeLayout(false);

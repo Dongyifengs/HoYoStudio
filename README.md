@@ -1,43 +1,48 @@
-# Anime Studio
+# HoYoStudio
 
-## Asset extraction tool for unity games !
+Windows 上的米哈游 Unity 资源浏览与导出工具。打开原神 BLK 或崩坏：星穹铁道 BLOCK 文件，就能在主窗口浏览资源名称、容器路径和类型，点选后读取对应资源进行预览。本版由 **MoYiJiangNan** 基于 AnimeStudio 开发。[作者主页](https://github.com/Dongyifengs) · [上游项目](https://github.com/Escartem/AnimeStudio)
 
-![image](https://github.com/user-attachments/assets/fc1decdc-a589-43a2-b965-2d8151d0975f)
+[下载与运行](#下载与运行) · [批量浏览](#批量浏览) · [性能对比](#性能对比) · [源码构建](#building)
 
-Anime Studio opens Unity bundles and lets you browse, preview and export what's inside : textures, meshes, animations, audio, shaders, text assets and more. It handles the encrypted bundles used by Genshin Impact, Star Rail and Zenless Zone Zero, all of their others upcoming titles. Also works on a long list of other encrypted games and works fine on regular Unity games too.
+## 下载与运行
 
-It comes as a GUI and a CLI, both in the same download. The GUI is what you want if you're just looking for assets, the CLI is there for scripting and batch exports.
+在最新成功的 Build 工作流中下载 Windows x64 压缩包，安装与包版本对应的 .NET Desktop Runtime。解压后运行 `HoYoStudio.exe`，命令行入口为 `HoYoStudio.CLI.exe`。[构建产物](https://github.com/Dongyifengs/HoYoStudio/actions/workflows/build.yml) · [.NET 桌面运行时](https://dotnet.microsoft.com/download/dotnet)
 
----
+## 批量浏览
 
-# How do I download this ?
+1. 在「关于」旁选择游戏和版本，然后加载文件、文件夹或直接拖入文件。
+2. 普通导入完成后，全部结果直接显示在主窗口。名称索引存放在磁盘，大批文件分批扫描。缓存位置可在「选项 → 临时文件夹」中更改。
+3. 需要只看特定类型时，选择「仅扫描资源列表」，勾选需要的类型，点击「加载勾选类型」。搜索支持资源名称和容器路径。
 
-- **[.NET 10 Build (Recommended - Latest)](https://nightly.link/Escartem/AnimeStudio/workflows/build/master/AnimeStudio-net10.zip)** ✨
-- **[.NET 9 Build (Stable)](https://nightly.link/Escartem/AnimeStudio/workflows/build/master/AnimeStudio-net9.zip)**
+命令行导出原神纹理和精灵图的示例：
 
-Both builds are Windows x64 only and need the matching [.NET Desktop Runtime](https://dotnet.microsoft.com/download/dotnet) installed. Unzip anywhere and run `AnimeStudio.GUI.exe` or `AnimeStudio.CLI.exe`.
-
----
-
-# How do I use this ?
-
-Pick your game in the game selector first, then load a file or a folder. This matters because each game has its own decryption, loading with the wrong one selected will either fail or give you garbage. There are over 50 entries in that list, including separate ones for closed beta versions, so take the one that matches the build your files come from.
-
-From there, load a file or a folder, browse the list, and export what you want. Assets can be filtered by type, by name or by container path, and previewed before exporting for most types.
-
-For big dumps there's the Asset Browser, it builds a map of everything in a game install so you can search it without loading the whole thing every time. Maps can be saved as message pack or json, relocated to a different install folder, and two of them can be loaded side by side to see what changed between versions.
-
-The CLI takes the same options as flags, with an input and an output path :
-
-```
-AnimeStudio.CLI.exe <input> <output> --game GI --types Texture2D,Sprite --export_type convert
+```powershell
+.\HoYoStudio.CLI.exe .\input .\output --game GI --types Texture2D,Sprite --export_type convert
 ```
 
-Useful flags are `--game`, `--types`, `--names` and `--containers` for filtering, `--group_assets` for the output folder layout, `--map_op` and `--map_type` for building asset maps, and `--silent` to keep it quiet. Run it without arguments for the full list.
+## 性能对比
 
-The [official wiki](https://github.com/Escartem/AnimeStudio/wiki) goes into detail on all of this. If something isn't covered there, look at the [original tutorial by Modder4869](https://gist.github.com/Modder4869/0f5371f8879607eb95b8e63badca227e) or the [original readme](https://github.com/RazTools/Studio/blob/main/README.md). Otherwise [join the discord](https://discord.gg/fzRdtVh) and ask there !
+在同一台电脑上分别用上游 AnimeStudio 和 HoYoStudio 打开相同的原神文件。混合样本中，两边都列出 237 项资源，HoYoStudio 的峰值工作集减少约 **56%**。小文件组也节省了内存，但建立磁盘索引使列表显示稍慢。
 
----
+| 指标（4 次中位数） | AnimeStudio 原版 | HoYoStudio 1.1.0 |
+| --- | ---: | ---: |
+| 启动至主窗口出现 | 359.5 ms | 369.5 ms |
+| 主窗口空闲工作集 | 81.5 MiB | 81.7 MiB |
+| 10 个小文件 · 列出 160 项 | 118 ms | 159 ms |
+| 同组进程峰值工作集 | 118.7 MiB | 101.6 MiB |
+| 10 个混合大小文件 · 列出 237 项 | 322.5 ms | 313 ms |
+| 同组进程峰值工作集 | 232.3 MiB | 101.3 MiB |
+
+<details>
+<summary>测试环境、输入文件与计时口径</summary>
+
+- Windows 11 企业版（26300），Core i7-12700，约 16 GB 内存。.NET 9 Windows x64 Release。上游基线为本版分叉点 [76234e9](https://github.com/Escartem/AnimeStudio/commit/76234e9f6f5a839504f41f9612719529fe2309a5)。
+- 每组按「原版、修改版、修改版、原版」顺序运行两轮。每次新起进程，保留 Windows 文件缓存。启动测试运行实际 EXE，从创建进程计到检测到有标题的主窗口，约 600 ms 后采样空闲工作集。
+- 加载测试用同一 WinForms 测试程序分别调用两个版本的 GUI 导入入口，选择原神正式版，从提交文件计到资源列表有可浏览的行，两边使用相同的 768 MiB 托管堆上限。峰值取 Windows 记录的整个测试进程工作集，包括 GUI 和原生库。
+- 原版在列出资源前读取对象；HoYoStudio 先构建磁盘索引，点选后再读取对象。因此表中耗时描述的是**看到资源列表需要多久**。首次预览和导出耗时另计。
+- 小文件组合计 13,147,563 字节。文件名（省略 `.blk`）为 `21617934`、`22710396`、`22945544`、`25002195`、`26604097`、`20090064`、`20373217`、`20582324`、`21173562`、`21546952`。混合组保留前八个，最后两个换为 `00499240`、`16131977`，合计 52,502,664 字节。
+
+</details>
 
 # Building
 
@@ -102,6 +107,7 @@ Thanks goes to these wonderful people :
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/Melioli"><img src="https://avatars.githubusercontent.com/u/31974197?v=4?s=100" width="100px;" alt="Meliodas"/><br /><sub><b>Meliodas</b></sub></a><br /><a href="https://github.com/Escartem/AnimeStudio/issues?q=author%3AMelioli" title="Bug reports">🐛</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/YinCQL"><img src="https://avatars.githubusercontent.com/u/71113782?v=4?s=100" width="100px;" alt="YinCQL"/><br /><sub><b>YinCQL</b></sub></a><br /><a href="https://github.com/Escartem/AnimeStudio/issues?q=author%3AYinCQL" title="Bug reports">🐛</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/Hellyon"><img src="https://avatars.githubusercontent.com/u/33961650?v=4?s=100" width="100px;" alt="Ilyace Benjelloun"/><br /><sub><b>Ilyace Benjelloun</b></sub></a><br /><a href="https://github.com/Escartem/AnimeStudio/issues?q=author%3AHellyon" title="Bug reports">🐛</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/Dongyifengs"><img src="https://avatars.githubusercontent.com/u/62745541?v=4&amp;s=100" width="100px;" alt="MoYiJiangNan"/><br /><sub><b>MoYiJiangNan</b></sub></a><br />HoYoStudio 修改版作者</td>
     </tr>
   </tbody>
 </table>

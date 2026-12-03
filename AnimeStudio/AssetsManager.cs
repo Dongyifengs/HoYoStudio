@@ -23,6 +23,11 @@ namespace AnimeStudio
         /// so peak RAM stays proportional to one bundle instead of the whole .block.
         /// </summary>
         public Action AfterBundleLoaded;
+        internal bool ScanningNames;
+
+        private bool MustStopScan(Exception ex) => ScanningNames &&
+            (ex is OutOfMemoryException or UnauthorizedAccessException or OperationCanceledException or Microsoft.Data.Sqlite.SqliteException
+             || ex is IOException && (ex.HResult & 0xffff) is 39 or 112);
 
         /// <summary>Number of cached resource streams (for map-builder flush decisions).</summary>
         public int ResourceFileCount => resourceFileReaders.Count;
@@ -44,6 +49,7 @@ namespace AnimeStudio
             public String Name { get; set; }
             public long PathID { get; set; }
             public long Offset { get; set; } = -1;
+            public bool FromNameIndex { get; set; }
         }
 
         public class AssetFilterData
@@ -178,6 +184,10 @@ namespace AnimeStudio
             }
         }
 
+        public Action<double> FileLoadProgress { get; set; }
+        public Action<double> ObjectReadProgress { get; set; }
+        private Action<double> blockProgress;
+
         private void Load(string[] files)
         {
             foreach (var file in files)
@@ -191,7 +201,17 @@ namespace AnimeStudio
             //use a for loop because list size can change
             for (var i = 0; i < importFiles.Count; i++)
             {
-                LoadFile(importFiles[i]);
+                if (FileLoadProgress != null)
+                    blockProgress = part => FileLoadProgress((i + part) / importFiles.Count);
+                try
+                {
+                    LoadFile(importFiles[i]);
+                }
+                finally
+                {
+                    blockProgress = null;
+                }
+                FileLoadProgress?.Invoke((i + 1.0) / importFiles.Count);
                 Progress.Report(i + 1, importFiles.Count);
                 if (tokenSource.IsCancellationRequested)
                 {
@@ -659,7 +679,7 @@ namespace AnimeStudio
                     var total = stream.Length;
 
                     OffsetData.TryGetValue(reader.FileName, out var manualOffsets);
-                    bool isManualOffsets = (manualOffsets != null && manualOffsets.Count > 0) && Game.Type.IsArknightsEndfieldGroup();
+                    bool isManualOffsets = (manualOffsets != null && manualOffsets.Count > 0) && (Game.Type.IsArknightsEndfieldGroup() || reader.FileType == FileType.BlkFile || (reader.FileType == FileType.BlockFile && (Game.Type.IsGISubGroup() || Game.Type.IsSRGroup())));
                     IEnumerable<long> offsetsEnumerable = isManualOffsets
                         ? manualOffsets
                         : stream.GetOffsets(reader.FullPath);
@@ -668,15 +688,19 @@ namespace AnimeStudio
                     int? manualTotal = (manualOffsets != null && manualOffsets.Count > 0) ? manualOffsets.Count : (int?)null;
                     foreach (var offset in offsetsEnumerable)
                     {
+                        if (tokenSource.IsCancellationRequested) break;
                         var name = offset.ToString("X8");
                         Logger.Verbose($"Loading Block {name}");
 
+                        if (isManualOffsets && (reader.FileType == FileType.BlkFile || (reader.FileType == FileType.BlockFile && (Game.Type.IsGISubGroup() || Game.Type.IsSRGroup()))))
+                            stream.Offset = offset;
                         var dummyPath = Path.Combine(Path.GetDirectoryName(reader.FullPath), name);
                         var subReader = new FileReader(dummyPath, stream, true);
-                        if (isManualOffsets)
+                        if (isManualOffsets && Game.Type.IsArknightsEndfieldGroup())
                             subReader.Position = offset;
                         LoadGameBlockFile(subReader, reader.FullPath, offset, false);
 
+                        blockProgress?.Invoke(manualTotal.HasValue ? (idx + 1.0) / manualTotal.Value : (double)offset / total);
                         if (manualTotal.HasValue)
                             Progress.Report(idx + 1, manualTotal.Value);
                         else
@@ -686,7 +710,7 @@ namespace AnimeStudio
                 }
                 
             }
-            catch (Exception e)
+            catch (Exception e) when (!MustStopScan(e))
             {
                 Logger.Error($"Error while reading block file {reader.FileName}", e);
             }
@@ -773,7 +797,7 @@ namespace AnimeStudio
                 }
                 Logger.Error($"Game type mismatch, Expected {name} but got {Game.Name} ({Game.GetType().Name}) !!");
             }
-            catch (Exception e)
+            catch (Exception e) when (!MustStopScan(e))
             {
                 var str = $"Error while reading file {reader.FullPath}";
                 if (originalPath != null)
@@ -842,6 +866,9 @@ namespace AnimeStudio
             Logger.Verbose("Cleaning up...");
 
             ClearLoadedAssets();
+            importFiles.Clear();
+            importFilesHash.Clear();
+            noexistFiles.Clear();
             OffsetData.Clear();
             assetsFileListHash.Clear();
 
@@ -918,6 +945,7 @@ namespace AnimeStudio
                     }
 
                     Progress.Report(++i, progressCount);
+                    ObjectReadProgress?.Invoke((double)i / progressCount);
                 }
             }
         }

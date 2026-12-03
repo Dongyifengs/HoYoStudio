@@ -46,8 +46,8 @@ foreach ($tfm in 'net9.0-windows', 'net10.0-windows') {
     $guiOut = "AnimeStudio.GUI/bin/$configuration/$tfm"
     $cliOut = "AnimeStudio.CLI/bin/$configuration/$tfm"
 
-    $guiExe = "$guiOut/AnimeStudio.GUI.exe"
-    $cliExe = "$cliOut/AnimeStudio.CLI.exe"
+    $guiExe = "$guiOut/HoYoStudio.exe"
+    $cliExe = "$cliOut/HoYoStudio.CLI.exe"
 
     # Force a fresh apphost so we never re-patch an already-patched exe in-place
     # (old patcher stacked bin\ on each run; even fixed patcher needs a clean host once).
@@ -74,7 +74,7 @@ foreach ($tfm in 'net9.0-windows', 'net10.0-windows') {
     Copy-Item "$guiOut/*" "$outputDir/bin" -Recurse -Force
 
     # move launcher exes next to bin/
-    foreach ($exe in 'AnimeStudio.GUI.exe', 'AnimeStudio.CLI.exe') {
+    foreach ($exe in 'HoYoStudio.exe', 'HoYoStudio.CLI.exe') {
         $from = "$outputDir/bin/$exe"
         if (Test-Path $from) {
             Move-Item $from $outputDir -Force
@@ -91,7 +91,7 @@ foreach ($tfm in 'net9.0-windows', 'net10.0-windows') {
     Remove-EmptyDirectories $outputDir
 
     # sanity: apphost must point at bin\<dll>, not bin\bin\...
-    foreach ($exe in 'AnimeStudio.GUI.exe', 'AnimeStudio.CLI.exe') {
+    foreach ($exe in 'HoYoStudio.exe', 'HoYoStudio.CLI.exe') {
         $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path "$outputDir/$exe"))
         $text = [System.Text.Encoding]::UTF8.GetString($bytes)
         if ($text -match 'bin\\bin\\') {

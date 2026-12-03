@@ -1,4 +1,4 @@
-﻿
+
 using Newtonsoft.Json;
 using OpenTK.Graphics.OpenGL;
 using System;
@@ -32,7 +32,14 @@ namespace AnimeStudio.GUI
         private AssetItem lastSelectedItem;
         private AssetBrowser assetBrowser;
         private AboutForm aboutForm;
-        private GameSelector gameSelector;
+        private readonly ToolStripComboBox gameGroup = new() { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "游戏" };
+        private readonly ToolStripComboBox gameVersion = new() { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "游戏版本", AutoSize = false, Width = 210 };
+        private bool syncingGame;
+        private readonly Stopwatch loadClock = new();
+        private readonly ToolStripStatusLabel loadTime = new();
+        private System.Windows.Forms.Timer loadTimer;
+        private double loadFraction;
+        private bool previousProgressSilent;
         private UnityCNEdit unityCNEdit;
         private DirectBitmap imageTexture;
         private string tempClipboard;
@@ -94,13 +101,71 @@ namespace AnimeStudio.GUI
         {
             Thread.CurrentThread.CurrentCulture = new CultureInfo("en-US");
             InitializeComponent();
+            var scanFilesItem = new ToolStripMenuItem("仅扫描资源列表（文件）");
+            var scanFolderItem = new ToolStripMenuItem("仅扫描资源列表（文件夹）");
+            scanFilesItem.Click += ScanFilesClick;
+            scanFolderItem.Click += ScanFolderClick;
+            fileToolStripMenuItem.DropDownItems.Insert(2, scanFilesItem);
+            fileToolStripMenuItem.DropDownItems.Insert(3, scanFolderItem);
+            ConfigureTemporaryDirectory();
             ApplyTheme();
-            Text = $"AnimeStudio v{System.Windows.Forms.Application.ProductVersion}";
+            Text = $"HoYoStudio v{System.Windows.Forms.Application.ProductVersion}";
             InitializeExportOptions();
             InitializeProgressBar();
             InitializeLogger();
             InitalizeOptions();
+            menuStrip1.Items.AddRange(new ToolStripItem[] { gameGroup, gameVersion });
+            gameGroup.Items.AddRange(["原神", "崩坏3", "崩坏：星穹铁道", "绝区零", "崩坏：因缘精灵", "星布谷地", "未定事件簿"]);
+            SyncGameMenu(Studio.Game.Type);
+            gameGroup.SelectedIndexChanged += (_, _) =>
+            {
+                if (!syncingGame && gameGroup.SelectedIndex >= 0)
+                    updateGame(GameManager.GetGame(GameSelector.HoyoGames[gameGroup.SelectedIndex][0]));
+            };
+            gameVersion.SelectedIndexChanged += (_, _) =>
+            {
+                if (!syncingGame && gameVersion.SelectedIndex >= 0)
+                    updateGame(GameManager.GetGame(GameSelector.HoyoGames[gameGroup.SelectedIndex][gameVersion.SelectedIndex]));
+            };
+            statusStrip1.Items.Add(loadTime);
+            loadTimer = new System.Windows.Forms.Timer(components) { Interval = 250 };
+            loadTimer.Tick += (_, _) => RefreshLoadTime();
             FMODinit();
+        }
+
+        private void ConfigureTemporaryDirectory()
+        {
+            var saved = Properties.Settings.Default.temporaryDirectory;
+            BundleFile.TemporaryDirectory = string.IsNullOrWhiteSpace(saved) ? Path.GetTempPath() : saved;
+            var menu = new ToolStripMenuItem("临时文件夹");
+            var current = new ToolStripMenuItem(BundleFile.TemporaryDirectory) { Enabled = false };
+            menu.DropDownItems.Add(current);
+            menu.DropDownItems.Add("选择文件夹…", null, (_, _) =>
+            {
+                using var dialog = new FolderBrowserDialog { Description = "选择存放资源索引和解压缓存的位置", SelectedPath = BundleFile.TemporaryDirectory };
+                if (dialog.ShowDialog(this) == DialogResult.OK) SaveDirectory(dialog.SelectedPath);
+            });
+            menu.DropDownItems.Add("恢复系统临时文件夹", null, (_, _) => SaveDirectory(""));
+            optionsToolStripMenuItem.DropDownItems.Add(menu);
+
+            void SaveDirectory(string selected)
+            {
+                var path = selected.Length == 0 ? Path.GetTempPath() : selected;
+                try
+                {
+                    Directory.CreateDirectory(path);
+                    using (new FileStream(Path.Combine(path, Guid.NewGuid().ToString("N") + ".tmp"),
+                        FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose)) { }
+                    Properties.Settings.Default.temporaryDirectory = selected;
+                    Properties.Settings.Default.Save();
+                    BundleFile.TemporaryDirectory = path;
+                    current.Text = path;
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, $"无法使用此临时文件夹：{ex.Message}", "设置失败");
+                }
+            }
         }
 
         private void ApplyTheme()
@@ -271,6 +336,11 @@ namespace AnimeStudio.GUI
                 Studio.Game = GameManager.GetGame(Properties.Settings.Default.selectedGame);
             }
 
+            if (Studio.Game == null || !GameSelector.IsSupported(Studio.Game.Type))
+            {
+                Studio.Game = GameManager.GetGame(GameType.GI);
+            }
+
             try
             {
                 TypeFlags.SetTypes(JsonConvert.DeserializeObject<Dictionary<ClassIDType, (bool, bool)>>(Properties.Settings.Default.types));
@@ -360,16 +430,10 @@ namespace AnimeStudio.GUI
                 else if (Directory.Exists(path))
                 {
                     var dirInfo = new DirectoryInfo(path);
-                    total += dirInfo.GetFiles("*", SearchOption.AllDirectories).Sum(file => file.Length);
+                    total += dirInfo.EnumerateFiles("*", SearchOption.AllDirectories).Sum(file => file.Length);
                 }
             }
             return total;
-        }
-
-        long GetFolderSize(string path)
-        {
-            return Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories)
-                            .Sum(file => new FileInfo(file).Length);
         }
 
         private bool SizeWarning(long totalSize)
@@ -378,7 +442,7 @@ namespace AnimeStudio.GUI
             ulong ramLeft = new ComputerInfo().AvailablePhysicalMemory;
             if (estimatedUsedRam > (long)ramLeft)
             {
-                var result = MessageBox.Show($"You are trying to load {FormatBytes(totalSize)} of data, which will make the tool use approximately {FormatBytes(estimatedUsedRam)} of ram, but you have {FormatBytes(ramLeft)} left, continue ?", "Warning", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                var result = MessageBox.Show($"即将导入 {FormatBytes(totalSize)} 数据。按旧版经验估算可能占用 {FormatBytes(estimatedUsedRam)} 内存，当前可用 {FormatBytes(ramLeft)}。实际占用取决于资源内容和磁盘缓存，是否继续？", "内存提示", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
                 return result == DialogResult.Yes;
             }
             return true;
@@ -386,25 +450,123 @@ namespace AnimeStudio.GUI
 
         public async void LoadPaths(List<AssetFilterDataItem> filterData, params string[] paths)
         {
-            long totalSize = GetTotalSize(paths);
-            if (!SizeWarning(totalSize)) return;
+            await ImportPaths(filterData, paths);
+        }
 
-            ResetForm();
-            assetsManager.SpecifyUnityVersion = specifyUnityVersion.Text;
-            assetsManager.Game = Studio.Game;
-            if (filterData != null)
+        private async Task ImportPaths(List<AssetFilterDataItem> filterData, string[] paths)
+        {
+            if (loadClock.IsRunning || paths.Length == 0) return;
+            try
             {
-                assetsManager.FilterData = new AssetFilterData { Items = filterData };
+                var folder = paths.Length == 1 && Directory.Exists(paths[0]);
+                var game = Studio.Game.Type;
+                if (filterData == null && (game.IsGIGroup() || game.IsSRGroup()))
+                {
+                    var files = paths.SelectMany(path => Directory.Exists(path)
+                        ? Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories) : new[] { path }).ToArray();
+                    var blockExtension = game.IsGIGroup() ? ".blk" : ".block";
+                    if (files.Any(path => string.Equals(Path.GetExtension(path), blockExtension, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        if (folder) files = files.Where(path => string.Equals(Path.GetExtension(path), blockExtension, StringComparison.OrdinalIgnoreCase)).ToArray();
+                        ResetForm();
+                        await ScanAssetNames(files, displayInMain: true);
+                        return;
+                    }
+                }
+                if (!SizeWarning(GetTotalSize(paths))) return;
+                ResetForm();
+                assetsManager.SpecifyUnityVersion = specifyUnityVersion.Text;
+                assetsManager.Game = Studio.Game;
+                if (filterData != null) assetsManager.FilterData.Items = filterData;
+                await LoadProject(paths, folder);
             }
-            if (paths.Length == 1 && Directory.Exists(paths[0]))
+            catch (Exception ex)
             {
-                await Task.Run(() => assetsManager.LoadFolder(paths[0]));
+                MessageBox.Show(this, $"无法导入：{ex.Message}", "导入失败");
             }
-            else
+        }
+
+        internal bool IsLoadingProject => loadClock.IsRunning;
+        private bool scanningAssetNames;
+
+        private async void ScanFilesClick(object sender, EventArgs e)
+        {
+            if (scanningAssetNames || loadClock.IsRunning) return;
+            using var dialog = new OpenFileDialog { Multiselect = true, Title = "选择要扫描的资源文件" };
+            if (dialog.ShowDialog(this) == DialogResult.OK)
+                await ScanAssetNames(dialog.FileNames);
+        }
+
+        private async void ScanFolderClick(object sender, EventArgs e)
+        {
+            if (scanningAssetNames || loadClock.IsRunning) return;
+            var dialog = new OpenFolderDialog { Title = "选择要扫描的资源文件夹" };
+            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            try
             {
-                await Task.Run(() => assetsManager.LoadFiles(paths));
+                var files = await Task.Run(() => Directory.GetFiles(dialog.Folder, "*", SearchOption.AllDirectories));
+                await ScanAssetNames(files);
             }
-            BuildAssetStructures(paths);
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, $"无法读取文件夹：{ex.Message}", "扫描失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private async Task ScanAssetNames(string[] files, bool displayInMain = false)
+        {
+            if (scanningAssetNames || loadClock.IsRunning) return;
+            if (Studio.Game == null)
+            {
+                MessageBox.Show(this, "请先选择游戏及版本。", "提示");
+                return;
+            }
+            if (files.Length == 0)
+            {
+                MessageBox.Show(this, "没有找到可扫描的文件。", "提示");
+                return;
+            }
+            BeginLoad();
+            bool completed = false;
+            scanningAssetNames = true;
+
+            var game = Studio.Game;
+            var version = specifyUnityVersion.Text;
+            try
+            {
+                StatusStripUpdate("正在扫描资源名称，可通过文件菜单中的中止操作取消……");
+                Directory.CreateDirectory(BundleFile.TemporaryDirectory);
+                var indexPath = Path.Combine(BundleFile.TemporaryDirectory, $"animestudio-names-{Guid.NewGuid():N}.db");
+                try
+                {
+                    await Task.Run(() => AssetsHelper.ScanAssetNames(files, game, version, indexPath, ReportLoad));
+                    var browser = new AssetNameBrowser(this, indexPath, game);
+                    if (displayInMain) AttachIndex(browser);
+                    else browser.Show(this);
+                    completed = true;
+                    StatusStripUpdate(displayInMain ? "资源已加载，点击资源即可预览。" : "资源扫描完成。");
+                }
+                catch
+                {
+                    try { File.Delete(indexPath); } catch (IOException) { }
+                    throw;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                StatusStripUpdate("资源列表扫描已取消。");
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, $"扫描失败：{ex.Message}", "扫描失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                StatusStripUpdate("资源列表扫描失败。");
+            }
+            finally
+            {
+                EndLoad(completed);
+                scanningAssetNames = false;
+
+            }
         }
 
         private async void loadFile_Click(object sender, EventArgs e)
@@ -413,16 +575,12 @@ namespace AnimeStudio.GUI
             if (openFileDialog1.ShowDialog(this) == DialogResult.OK)
             {
                 var paths = openFileDialog1.FileNames;
-                ResetForm();
                 openDirectoryBackup = Path.GetDirectoryName(paths[0]);
-                assetsManager.SpecifyUnityVersion = specifyUnityVersion.Text;
-                assetsManager.Game = Studio.Game;
                 if (paths.Length == 1 && File.Exists(paths[0]) && Path.GetExtension(paths[0]) == ".txt")
                 {
                     paths = File.ReadAllLines(paths[0]);
                 }
-                await Task.Run(() => assetsManager.LoadFiles(paths));
-                BuildAssetStructures(paths);
+                await ImportPaths(null, paths);
             }
         }
 
@@ -434,14 +592,7 @@ namespace AnimeStudio.GUI
             {
                 openDirectoryBackup = openFolderDialog.Folder;
 
-                long totalSize = GetFolderSize(openDirectoryBackup);
-                if (!SizeWarning(totalSize)) return;
-
-                ResetForm();
-                assetsManager.SpecifyUnityVersion = specifyUnityVersion.Text;
-                assetsManager.Game = Studio.Game;
-                await Task.Run(() => assetsManager.LoadFolder(openFolderDialog.Folder));
-                BuildAssetStructures(openFolderDialog.Folder);
+                await ImportPaths(null, [openFolderDialog.Folder]);
             }
         }
 
@@ -478,7 +629,79 @@ namespace AnimeStudio.GUI
             }
         }
 
-        private async void BuildAssetStructures(params string[] sourcePaths)
+        private async Task LoadProject(string[] paths, bool folder)
+        {
+            BeginLoad();
+            assetsManager.FileLoadProgress = part => ReportLoad(part * 0.75);
+            assetsManager.ObjectReadProgress = part => ReportLoad(0.75 + part * 0.15);
+            bool completed = false;
+            try
+            {
+                await Task.Run(() =>
+                {
+                    if (folder) assetsManager.LoadFolder(paths[0]);
+                    else assetsManager.LoadFiles(paths);
+                });
+                ReportLoad(0.90);
+                await BuildAssetStructures(paths);
+                completed = !assetsManager.tokenSource.IsCancellationRequested;
+            }
+            catch (Exception ex)
+            {
+                StatusStripUpdate($"加载失败：{ex.Message}");
+            }
+            finally
+            {
+                assetsManager.FileLoadProgress = null;
+                assetsManager.ObjectReadProgress = null;
+                EndLoad(completed);
+            }
+        }
+
+        private void BeginLoad()
+        {
+            previousProgressSilent = Progress.Silent;
+            Progress.Silent = true;
+            gameGroup.Enabled = gameVersion.Enabled = loadFileToolStripMenuItem.Enabled = loadFolderToolStripMenuItem.Enabled = miscToolStripMenuItem.Enabled = false;
+            Volatile.Write(ref loadFraction, 0);
+            loadClock.Restart();
+            RefreshLoadTime();
+            loadTimer.Start();
+        }
+
+        private void ReportLoad(double part)
+        {
+            if (part > Volatile.Read(ref loadFraction))
+                Volatile.Write(ref loadFraction, Math.Min(1, part));
+        }
+
+        private static string Duration(double seconds)
+        {
+            var span = TimeSpan.FromSeconds(Math.Clamp(seconds, 0, 315360000));
+            return $"{(long)span.TotalHours:D2}:{span.Minutes:D2}:{span.Seconds:D2}";
+        }
+
+        private void RefreshLoadTime()
+        {
+            double part = Volatile.Read(ref loadFraction);
+            double seconds = loadClock.Elapsed.TotalSeconds;
+            progressBar1.Value = Math.Min(99, (int)(part * 100));
+            var eta = part <= 0 ? "估算中" : part >= 1 ? "收尾中" : Duration(seconds * (1 - part) / part);
+            loadTime.Text = $"已用 {Duration(seconds)}　预计剩余 {eta}";
+        }
+
+        private void EndLoad(bool completed)
+        {
+            RefreshLoadTime();
+            loadTimer.Stop();
+            loadClock.Stop();
+            if (completed) progressBar1.Value = 100;
+            loadTime.Text = $"已用 {Duration(loadClock.Elapsed.TotalSeconds)}";
+            Progress.Silent = previousProgressSilent;
+            gameGroup.Enabled = gameVersion.Enabled = loadFileToolStripMenuItem.Enabled = loadFolderToolStripMenuItem.Enabled = miscToolStripMenuItem.Enabled = true;
+        }
+
+        private async Task BuildAssetStructures(params string[] sourcePaths)
         {
             if (assetsManager.assetsFileList.Count == 0)
             {
@@ -487,16 +710,17 @@ namespace AnimeStudio.GUI
                     visibleAssets = exportableAssets;
                     assetListView.VirtualListSize = visibleAssets.Count;
                     PopulateTypeFilters();
-                    Text = $"AnimeStudio v{System.Windows.Forms.Application.ProductVersion} - AFK Journey loose assets";
+                    Text = $"HoYoStudio v{System.Windows.Forms.Application.ProductVersion} - AFK Journey loose assets";
                     StatusStripUpdate($"Loaded {visibleAssets.Count} AFK Journey loose files for preview.");
                     return;
                 }
 
-                StatusStripUpdate("No Unity file can be loaded.");
+                StatusStripUpdate("没有可加载的 Unity 文件。");
                 return;
             }
 
             (var productName, var treeNodeCollection) = await Task.Run(BuildAssetData);
+            ReportLoad(0.97);
             var typeMap = await Task.Run(BuildClassStructure);
 
             if (string.IsNullOrEmpty(productName))
@@ -518,7 +742,7 @@ namespace AnimeStudio.GUI
                 }
             }
 
-            Text = $"AnimeStudio v{System.Windows.Forms.Application.ProductVersion} - {productName} - {assetsManager.assetsFileList[0].unityVersion} - {assetsManager.assetsFileList[0].m_TargetPlatform}";
+            Text = $"HoYoStudio v{System.Windows.Forms.Application.ProductVersion} - {productName} - {assetsManager.assetsFileList[0].unityVersion} - {assetsManager.assetsFileList[0].m_TargetPlatform}";
 
             if (Studio.Game?.Type == GameType.AFKJourney)
             {
@@ -549,12 +773,12 @@ namespace AnimeStudio.GUI
             classesListView.EndUpdate();
 
             PopulateTypeFilters();
-            var log = $"Finished loading {assetsManager.assetsFileList.Count} files with {visibleAssets.Count} exportable assets";
+            var log = $"已加载 {assetsManager.assetsFileList.Count} 个资源文件，共 {visibleAssets.Count} 项可导出资源";
             var m_ObjectsCount = assetsManager.assetsFileList.Sum(x => x.m_Objects.Count);
             var objectsCount = assetsManager.assetsFileList.Sum(x => x.Objects.Count);
             if (m_ObjectsCount != objectsCount)
             {
-                log += $" and {m_ObjectsCount - objectsCount} assets failed to read";
+                log += $"，另有 {m_ObjectsCount - objectsCount} 项资源读取失败";
             }
             StatusStripUpdate(log);
         }
@@ -756,7 +980,7 @@ namespace AnimeStudio.GUI
                             }
                             else
                             {
-                                previewPanel.BackgroundImage = Properties.Resources.preview;
+                                previewPanel.BackgroundImage = null;
                                 previewPanel.BackgroundImageLayout = ImageLayout.Center;
                             }
                         }
@@ -825,6 +1049,7 @@ namespace AnimeStudio.GUI
                 InitializeExportOptions();
                 InitializeLogger();
                 InitalizeOptions();
+                SyncGameMenu(Studio.Game.Type);
             }
         }
 
@@ -1040,7 +1265,7 @@ namespace AnimeStudio.GUI
 
         private void selectAsset(object sender, ListViewItemSelectionChangedEventArgs e)
         {
-            previewPanel.BackgroundImage = Properties.Resources.preview;
+            previewPanel.BackgroundImage = null;
             previewPanel.BackgroundImageLayout = ImageLayout.Center;
             previewPanel.ContextMenuStrip = null;
             classTextBox.Visible = false;
@@ -1183,13 +1408,13 @@ namespace AnimeStudio.GUI
                 case ClassIDType.Texture2D:
                     var decoded = AFKJourneyUtils.DecodeDxtToBitmapData(assetItem.ExternalPath);
                     FlipPixelsVertically(decoded.Pixels, decoded.Width, decoded.Height);
-                    assetItem.InfoText = $"Width: {decoded.Width}\nHeight: {decoded.Height}\nFormat: {decoded.Format}\nPath: {assetItem.ExternalPath}";
+                    assetItem.InfoText = $"宽度：{decoded.Width}\n高度：{decoded.Height}\n格式：{decoded.Format}\n路径：{assetItem.ExternalPath}";
                     PreviewTexture(new DirectBitmap(decoded.Pixels, decoded.Width, decoded.Height));
                     StatusStripUpdate("AFK Journey loose DXT texture preview");
                     break;
                 case ClassIDType.TextAsset:
                     assetItem.VirtualContent ??= AFKJourneyUtils.DecryptJsoneToText(File.ReadAllBytes(assetItem.ExternalPath));
-                    assetItem.InfoText = $"Path: {assetItem.ExternalPath}";
+                    assetItem.InfoText = $"路径：{assetItem.ExternalPath}";
                     PreviewText(assetItem.VirtualContent);
                     StatusStripUpdate("AFK Journey loose JSOne preview");
                     break;
@@ -1220,20 +1445,20 @@ namespace AnimeStudio.GUI
             {
                 var bitmap = new DirectBitmap(image.ConvertToBytes(), m_Texture2D.m_Width, m_Texture2D.m_Height);
                 image.Dispose();
-                assetItem.InfoText = $"Width: {m_Texture2D.m_Width}\nHeight: {m_Texture2D.m_Height}\nFormat: {m_Texture2D.m_TextureFormat}";
+                assetItem.InfoText = $"宽度：{m_Texture2D.m_Width}\n高度：{m_Texture2D.m_Height}\n格式：{m_Texture2D.m_TextureFormat}";
                 switch (m_Texture2D.m_TextureSettings.m_FilterMode)
                 {
-                    case 0: assetItem.InfoText += "\nFilter Mode: Point "; break;
-                    case 1: assetItem.InfoText += "\nFilter Mode: Bilinear "; break;
-                    case 2: assetItem.InfoText += "\nFilter Mode: Trilinear "; break;
+                    case 0: assetItem.InfoText += "\n过滤模式：点采样 "; break;
+                    case 1: assetItem.InfoText += "\n过滤模式：双线性 "; break;
+                    case 2: assetItem.InfoText += "\n过滤模式：三线性 "; break;
                 }
-                assetItem.InfoText += $"\nAnisotropic level: {m_Texture2D.m_TextureSettings.m_Aniso}\nMip map bias: {m_Texture2D.m_TextureSettings.m_MipBias}";
+                assetItem.InfoText += $"\n各向异性级别：{m_Texture2D.m_TextureSettings.m_Aniso}\n多级纹理偏移：{m_Texture2D.m_TextureSettings.m_MipBias}";
                 switch (m_Texture2D.m_TextureSettings.m_WrapMode)
                 {
-                    case 0: assetItem.InfoText += "\nWrap mode: Repeat"; break;
-                    case 1: assetItem.InfoText += "\nWrap mode: Clamp"; break;
+                    case 0: assetItem.InfoText += "\n寻址模式：重复"; break;
+                    case 1: assetItem.InfoText += "\n寻址模式：钳制"; break;
                 }
-                assetItem.InfoText += "\nChannels: ";
+                assetItem.InfoText += "\n通道：";
                 int validChannel = 0;
                 for (int i = 0; i < 4; i++)
                 {
@@ -1244,7 +1469,7 @@ namespace AnimeStudio.GUI
                     }
                 }
                 if (validChannel == 0)
-                    assetItem.InfoText += "None";
+                    assetItem.InfoText += "无";
                 if (validChannel != 4)
                 {
                     var bytes = bitmap.Bits;
@@ -1267,7 +1492,7 @@ namespace AnimeStudio.GUI
             }
             else
             {
-                StatusStripUpdate("Unsupported image for preview");
+                StatusStripUpdate("暂不支持预览此图片");
             }
         }
 
@@ -1624,7 +1849,7 @@ namespace AnimeStudio.GUI
             }
             else
             {
-                StatusStripUpdate("Unable to preview this mesh");
+                StatusStripUpdate("无法预览此网格");
             }
         }
 
@@ -1741,7 +1966,7 @@ namespace AnimeStudio.GUI
             }
             else
             {
-                StatusStripUpdate("Unable to preview this model");
+                StatusStripUpdate("无法预览此模型。");
             }
         }
 
@@ -1752,12 +1977,12 @@ namespace AnimeStudio.GUI
             {
                 var bitmap = new DirectBitmap(image.ConvertToBytes(), image.Width, image.Height);
                 image.Dispose();
-                assetItem.InfoText = $"Width: {bitmap.Width}\nHeight: {bitmap.Height}\n";
+                assetItem.InfoText = $"宽度：{bitmap.Width}\n高度：{bitmap.Height}\n";
                 PreviewTexture(bitmap);
             }
             else
             {
-                StatusStripUpdate("Unsupported sprite for preview.");
+                StatusStripUpdate("暂不支持预览此精灵图。");
             }
         }
 
@@ -1781,6 +2006,7 @@ namespace AnimeStudio.GUI
 
         private void SetProgressBarValue(int value)
         {
+            if (loadClock.IsRunning) return;
             if (value < 0) value = 0;
             if (value > 100) value = 100;
 
@@ -1808,10 +2034,61 @@ namespace AnimeStudio.GUI
             }
         }
 
+        private AssetNameBrowser activeIndex;
+
+        internal void AttachIndex(AssetNameBrowser browser)
+        {
+            if (activeIndex != browser)
+            {
+                ResetForm();
+                if (Studio.Game.Type != browser.Game.Type) updateGame(browser.Game);
+                activeIndex = browser;
+                assetListView.Visible = listSearch.Visible = false;
+                browser.Embed(tabPage2);
+            }
+            tabControl1.SelectedTab = tabPage2;
+            Activate();
+        }
+
+        internal async Task LoadIndexEntries(Game game, List<AssetEntry> entries, bool preserveIndex, bool preview = true)
+        {
+            if (IsLoadingProject || entries.Count == 0) return;
+            var paths = entries.Select(e => e.Source).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            if (paths.Any(f => !File.Exists(f))) { StatusStripUpdate("来源文件已移动，请重新扫描。"); return; }
+            if (!preserveIndex && !SizeWarning(GetTotalSize(paths))) return;
+            if (Studio.Game.Type != game.Type) updateGame(game);
+            if (preserveIndex) ResetLoadedAssets();
+            else ResetForm();
+            assetsManager.Game = game;
+            assetsManager.SpecifyUnityVersion = specifyUnityVersion.Text;
+            assetsManager.FilterData.Items = entries.Select(e => new AssetFilterDataItem
+            {
+                FromNameIndex = true, Source = e.Source, Offset = e.Offset, PathID = e.PathID, Type = e.Type, Name = e.Name
+            }).ToList();
+            await LoadProject(paths, false);
+            tabControl1.SelectedTab = tabPage2;
+            if (preview && entries.Count == 1)
+            {
+                var e = entries[0];
+                var item = visibleAssets.FirstOrDefault(a => a.m_PathID == e.PathID && a.Type == e.Type && a.SourceFile?.offset == e.Offset);
+                if (item != null) selectAsset(this, new ListViewItemSelectionChangedEventArgs(item, 0, true));
+            }
+            if (!preserveIndex) Activate();
+        }
+
         public void ResetForm()
         {
-            Text = $"AnimeStudio v{System.Windows.Forms.Application.ProductVersion}";
+            activeIndex?.Dispose();
+            activeIndex = null;
+            assetListView.Visible = listSearch.Visible = true;
+            ResetLoadedAssets();
+        }
+
+        private void ResetLoadedAssets()
+        {
+            Text = $"HoYoStudio v{System.Windows.Forms.Application.ProductVersion}";
             assetsManager.Clear();
+            assetsManager.FilterData = new AssetFilterData { Items = new List<AssetFilterDataItem>() };
             assemblyLoader.Clear();
             exportableAssets.Clear();
             visibleAssets.Clear();
@@ -1820,7 +2097,7 @@ namespace AnimeStudio.GUI
             assetListView.Items.Clear();
             classesListView.Items.Clear();
             classesListView.Groups.Clear();
-            previewPanel.BackgroundImage = Properties.Resources.preview;
+            previewPanel.BackgroundImage = null;
             previewPanel.ContextMenuStrip = null;
             imageTexture?.Dispose();
             imageTexture = null;
@@ -2245,8 +2522,47 @@ namespace AnimeStudio.GUI
             assetListView.EndUpdate();
         }
 
+        private async Task ExportIndex(ExportFilter filter, ExportType exportType, bool listOnly)
+        {
+            if (IsLoadingProject) return;
+            var browser = activeIndex;
+            var dialog = new OpenFolderDialog { InitialFolder = saveDirectoryBackup };
+            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            saveDirectoryBackup = dialog.Folder;
+            Enabled = false;
+            try
+            {
+                using var xml = listOnly ? System.Xml.XmlWriter.Create(Path.Combine(dialog.Folder, "assets.xml"),
+                    new System.Xml.XmlWriterSettings { Indent = true }) : null;
+                xml?.WriteStartElement("Assets");
+                int count = 0;
+                foreach (var batch in browser.ExportBatches(filter))
+                {
+                    foreach (var source in batch.GroupBy(e => e.Source, StringComparer.OrdinalIgnoreCase))
+                    {
+                        if (!File.Exists(source.Key)) throw new FileNotFoundException("来源文件已移动", source.Key);
+                        await LoadIndexEntries(browser.Game, source.ToList(), true, preview: false);
+                        var wanted = source.Select(e => (e.Offset, e.PathID, e.Type)).ToHashSet();
+                        var items = exportableAssets.Where(a => a.SourceFile != null &&
+                            wanted.Contains((a.SourceFile.offset, a.m_PathID, a.Type))).ToList();
+                        if (xml != null)
+                            foreach (var item in items) Studio.WriteListEntry(xml, item);
+                        else
+                            await Studio.ExportAssets(dialog.Folder, items, exportType, false);
+                        count += items.Count;
+                    }
+                }
+                xml?.WriteEndElement();
+                StatusStripUpdate($"导出处理完成，共 {count:N0} 项资源。");
+                if (count > 0 && Properties.Settings.Default.openAfterExport) OpenFolderInExplorer(dialog.Folder);
+            }
+            catch (Exception ex) { StatusStripUpdate($"导出失败：{ex.Message}"); }
+            finally { Enabled = true; }
+        }
+
         private async void ExportAssets(ExportFilter type, ExportType exportType)
         {
+            if (activeIndex != null) { await ExportIndex(type, exportType, false); return; }
             if (exportableAssets.Count > 0)
             {
                 var saveFolderDialog = new OpenFolderDialog();
@@ -2277,8 +2593,9 @@ namespace AnimeStudio.GUI
             }
         }
 
-        private void ExportAssetsList(ExportFilter type)
+        private async void ExportAssetsList(ExportFilter type)
         {
+            if (activeIndex != null) { await ExportIndex(type, ExportType.Raw, true); return; }
             // XXX: Only exporting as XML for now, but would JSON(/CSV/other) be useful too?
 
             if (exportableAssets.Count > 0)
@@ -2487,8 +2804,30 @@ namespace AnimeStudio.GUI
             Properties.Settings.Default.Save();
         }
 
+        private void SyncGameMenu(GameType type)
+        {
+            syncingGame = true;
+            try
+            {
+                int index = GameSelector.HoyoGames.FindIndex(group => group.Contains(type));
+                gameGroup.SelectedIndex = index;
+                gameVersion.Items.Clear();
+                if (index < 0) return;
+                var versions = GameSelector.HoyoGames[index];
+                gameVersion.Items.AddRange(versions.Select(t => GameManager.GetGame(t).DisplayName switch
+                {
+                    "Live" => "正式版", "Pack" => "Pack 资源包", "Pre" => "早期版", "Pre Pre" => "更早版本",
+                    "CBT 1" => "第一次内测", "CBT 2" => "第二次内测", "CBT 3" => "第三次内测",
+                    "CBT 3 Pre" => "第三次内测早期版", var name => name
+                }).ToArray());
+                gameVersion.SelectedIndex = Array.IndexOf(versions, type);
+            }
+            finally { syncingGame = false; }
+        }
+
         public void updateGame(Game game)
         {
+            SyncGameMenu(game.Type);
             int index = GameManager.GetGameIndex(game);
             Properties.Settings.Default.selectedGame = index;
             Properties.Settings.Default.Save();
@@ -2506,6 +2845,7 @@ namespace AnimeStudio.GUI
         public void updateGame(GameType mapGame)
         {
             Game game = GameManager.GetGameByType(mapGame);
+            SyncGameMenu(game.Type);
             int index = GameManager.GetGameIndex(game);
 
             Properties.Settings.Default.selectedGame = index;
@@ -3411,11 +3751,7 @@ namespace AnimeStudio.GUI
             aboutForm.ShowDialog();
         }
 
-        private void gameSelectToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            gameSelector = new GameSelector(this);
-            gameSelector.ShowDialog();
-        }
+
 
         private void editUnityCNKeysToolStripMenuItem_Click(object sender, EventArgs e)
         {

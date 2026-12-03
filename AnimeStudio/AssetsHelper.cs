@@ -200,16 +200,18 @@ namespace AnimeStudio
         /// loaded. For multi-bundle blocks (HSR ENCR .block) this fires once per inner bundle
         /// so callers can flush map entries and release streams before the next bundle loads.
         /// </summary>
-        private static void ForEachLoadedBundle(string[] files, Action<string> process)
+        private static void ForEachLoadedBundle(string[] files, Action<string> process, bool skipMerge = false, Action<double> report = null)
         {
             var path = Path.GetDirectoryName(Path.GetFullPath(files[0]));
             // Merge splits once for the whole batch — not once per file inside AssetsManager.LoadFiles.
-            ImportHelper.MergeSplitAssets(path);
+            if (!skipMerge || files.Any(file => Path.GetFileName(file).Contains(".split", StringComparison.OrdinalIgnoreCase)))
+                ImportHelper.MergeSplitAssets(path);
             var toReadFile = ImportHelper.ProcessingSplitFiles(files.ToList());
 
             var filesList = new List<string>(toReadFile);
             for (int i = 0; i < filesList.Count; i++)
             {
+                tokenSource.Token.ThrowIfCancellationRequested();
                 var file = filesList[i];
                 var processedViaCallback = false;
 
@@ -244,11 +246,14 @@ namespace AnimeStudio
 
                 try
                 {
+                    if (report != null)
+                        assetsManager.FileLoadProgress = part => report((i + part) / filesList.Count);
                     assetsManager.LoadFiles(new[] { file }, mergeSplitAssets: false);
                 }
                 finally
                 {
                     assetsManager.AfterBundleLoaded = null;
+                    assetsManager.FileLoadProgress = null;
                 }
 
                 // Non-bundle assets files never trip AfterBundleLoaded — process once here.
@@ -263,6 +268,7 @@ namespace AnimeStudio
                     : $"Removed {Path.GetFileName(file)}, no assets found";
                 Logger.Info($"[{i + 1}/{filesList.Count}] {msg}");
                 Progress.Report(i + 1, filesList.Count);
+                report?.Invoke((i + 1.0) / filesList.Count);
                 assetsManager.Clear();
 
                 // Drop interned Source/Container strings from already-flushed entries so the
@@ -399,6 +405,55 @@ namespace AnimeStudio
             }
         } 
 
+        // Keep the list on disk; only one bundle's entries are retained during the scan.
+        public static void ScanAssetNames(string[] files, Game game, string unityVersion, string databasePath, Action<double> report = null)
+        {
+            if (files == null || files.Length == 0) return;
+            tokenSource.Dispose();
+            tokenSource = new CancellationTokenSource();
+            assetsManager.Game = game;
+            assetsManager.SpecifyUnityVersion = unityVersion;
+            assetsManager.Silent = false;
+            using var cancellation = tokenSource.Token.Register(() => assetsManager.tokenSource.Cancel());
+            assetsManager.ScanningNames = true;
+            try
+            {
+                using var index = new AssetNameIndex(databasePath, create: true);
+                var batch = new List<AssetEntry>();
+                void IndexBundle(string file)
+                {
+                    batch.Clear();
+                    BuildAssetMap(file, batch, namesOnly: true);
+                    UpdateContainers(batch, game, log: false);
+                    index.Add(batch);
+                }
+                if (files.All(file => Path.GetExtension(file).Equals(".blk", StringComparison.OrdinalIgnoreCase)
+                                   || Path.GetExtension(file).Equals(".block", StringComparison.OrdinalIgnoreCase)))
+                {
+                    int processed = 0;
+                    foreach (var chunk in files.Chunk(500))
+                    {
+                        ForEachLoadedBundle(chunk, IndexBundle, skipMerge: true,
+                            report: part => report?.Invoke((processed + part * chunk.Length) / files.Length));
+                        processed += chunk.Length;
+                    }
+                }
+                else
+                {
+                    ForEachLoadedBundle(files, IndexBundle, skipMerge: true, report: report);
+                }
+                tokenSource.Token.ThrowIfCancellationRequested();
+                index.Complete();
+            }
+            finally
+            {
+                assetsManager.ScanningNames = false;
+                assetsManager.Clear();
+                assetsManager.Silent = true;
+                StringCache.Clear();
+            }
+        }
+
         public static async Task BuildAssetMap(string[] files, string mapName, Game game, string savePath, ExportListType exportListType, ClassIDType[] typeFilters = null, Regex[] nameFilters = null, Regex[] containerFilters = null)
         {
             Logger.Info("Building AssetMap...");
@@ -449,7 +504,7 @@ namespace AnimeStudio
             {
                 if (exportListType.HasFlag(ExportListType.MessagePack))
                 {
-                    tempEntriesPath = Path.Combine(Path.GetTempPath(), $"animestudio-map-{Guid.NewGuid():N}.tmp");
+                    tempEntriesPath = Path.Combine(BundleFile.TemporaryDirectory, $"animestudio-map-{Guid.NewGuid():N}.tmp");
                     tempEntries = new FileStream(tempEntriesPath, FileMode.Create, FileAccess.Write, FileShare.None, 1024 * 64, FileOptions.SequentialScan);
                     mapPath = Path.Combine(savePath, $"{mapName}.map");
                 }
@@ -546,7 +601,7 @@ namespace AnimeStudio
             }
         }
 
-        private static void BuildAssetMap(string file, List<AssetEntry> assets, ClassIDType[] typeFilters = null, Regex[] nameFilters = null, Regex[] containerFilters = null)
+        private static void BuildAssetMap(string file, List<AssetEntry> assets, ClassIDType[] typeFilters = null, Regex[] nameFilters = null, Regex[] containerFilters = null, bool namesOnly = false)
         {
             var matches = new List<AssetEntry>();
             var containers = new List<(PPtr<Object>, string)>();
@@ -631,8 +686,7 @@ namespace AnimeStudio
                                 exportable = ClassIDType.Animator.CanExport();
                                 break;
                             case ClassIDType.MiHoYoBinData when ClassIDType.MiHoYoBinData.CanParse():
-                                var MiHoYoBinData = new MiHoYoBinData(objectReader);
-                                obj = MiHoYoBinData;
+                                if (!namesOnly) obj = new MiHoYoBinData(objectReader);
                                 asset.Name = objectReader.type.ToString();
                                 exportable = ClassIDType.MiHoYoBinData.CanExport();
                                 break;
@@ -698,7 +752,7 @@ namespace AnimeStudio
                         // shaders/meshes): streaming hash is correct but pointless for map
                         // identity when the raw payload dwarfs the rest of the entry.
                         const uint largeHashSkip = 16u * 1024 * 1024;
-                        asset.Hash = hashSource.byteSize >= largeHashSkip
+                        asset.Hash = namesOnly ? "" : hashSource.byteSize >= largeHashSkip
                             ? $"size:{hashSource.byteSize:x}"
                             : hashSource.GetHash();
                         matches.Add(asset);
@@ -714,7 +768,7 @@ namespace AnimeStudio
             }
             foreach ((var pptr, var name) in mihoyoBinDataNames)
             {
-                if (pptr.TryGet<MiHoYoBinData>(out var miHoYoBinData))
+                if (pptr.TryGet(out var miHoYoBinData) && objectAssetItemDic[miHoYoBinData].Type == ClassIDType.MiHoYoBinData)
                 {
                     var asset = objectAssetItemDic[miHoYoBinData];
                     if (int.TryParse(name, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var hash))
@@ -832,11 +886,11 @@ namespace AnimeStudio
             return matches.ToArray();
         }
 
-        private static void UpdateContainers(List<AssetEntry> assets, Game game)
+        private static void UpdateContainers(List<AssetEntry> assets, Game game, bool log = true)
         {
             if (game.Type.IsGISubGroup() && assets.Count > 0)
             {
-                Logger.Info("Updating Containers...");
+                if (log) Logger.Info("Updating Containers...");
                 foreach (var asset in assets)
                 {
                     if (int.TryParse(asset.Container, out var value))
@@ -857,7 +911,7 @@ namespace AnimeStudio
                         }
                     }
                 }
-                Logger.Info("Updated !!");
+                if (log) Logger.Info("Updated !!");
             }
         }
 
@@ -972,7 +1026,7 @@ namespace AnimeStudio
                         {
                             if (exportListType.HasFlag(ExportListType.MessagePack))
                             {
-                                tempEntriesPath = Path.Combine(Path.GetTempPath(), $"animestudio-map-{Guid.NewGuid():N}.tmp");
+                                tempEntriesPath = Path.Combine(BundleFile.TemporaryDirectory, $"animestudio-map-{Guid.NewGuid():N}.tmp");
                                 tempEntries = new FileStream(tempEntriesPath, FileMode.Create, FileAccess.Write, FileShare.None, 1024 * 64, FileOptions.SequentialScan);
                                 mapPath = Path.Combine(savePath, $"{mapName}.map");
                             }
