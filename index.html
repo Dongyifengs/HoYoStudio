@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#f6f7fb">
+  <title>原神活动开场动画 · HoYoStudio</title>
+  <meta name="description" content="按版本回看原神活动开场动画。搜索活动、切换场景，分享你喜欢的那一幕。">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='12' fill='%233c69ed'/%3E%3Cpath d='M20 3Q22 18 36 20Q22 22 20 37Q18 22 4 20Q18 18 20 3' fill='white'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./style-KNAACNPY.css">
+</head>
+<body>
+  <header><div class="wrap bar">
+    <a class="brand" href="./" aria-label="HoYoStudio 首页">
+      <svg viewBox="0 0 40 40" width="36" height="36" aria-hidden="true">
+        <defs><linearGradient id="logo" x2=".8" y2="1"><stop stop-color="#6a9aff"/><stop offset="1" stop-color="#345dec"/></linearGradient></defs>
+        <rect width="40" height="40" rx="12" fill="url(#logo)"/>
+        <path d="M18 5Q20.5 18.5 33 21Q20.5 23.5 18 36Q15.5 23.5 3 21Q15.5 18.5 18 5Z" fill="white"/>
+        <path d="M30 3Q31 10 37 11Q31 12 30 19Q29 12 23 11Q29 10 30 3Z" fill="#d8ebff"/>
+      </svg>HoYoStudio
+    </a>
+    <span class="site-name">原神 · 活动开场</span>
+    <label class="search"><i data-icon="Search"></i>
+      <input type="search" id="query" aria-label="搜索活动名或版本" placeholder="搜索活动名或版本" maxlength="64" autocomplete="off">
+      <kbd>/</kbd>
+    </label>
+    <button class="saved" id="saved" aria-pressed="false"><i data-icon="Heart"></i>我的收藏</button>
+  </div></header>
+  <main class="wrap">
+    <section id="hero" aria-label="精选开场">
+      <div id="art"></div>
+      <div class="intro">
+        <div class="eyebrow"><span class="spark"></span><span id="edition"></span><span class="divider"></span>精选开场</div>
+        <h1 id="featured"></h1>
+        <div class="hero-ops">
+          <a id="hero-play" class="primary"><i data-icon="Play"></i>播放开场</a>
+          <button id="hero-like" class="circle" aria-label="收藏精选开场"><i data-icon="Heart"></i></button>
+        </div>
+      </div>
+      <div class="carousel">
+        <div id="dots"></div>
+        <button id="before" class="circle" aria-label="上一个精选"><i data-icon="ChevronLeft"></i></button>
+        <button id="after" class="circle" aria-label="下一个精选"><i data-icon="ChevronRight"></i></button>
+      </div>
+    </section>
+    <section aria-labelledby="heading">
+      <div class="filters">
+        <h2><span id="heading">全部开场</span><span id="count" aria-live="polite"></span></h2>
+        <div id="versions" aria-label="按版本筛选" role="group"></div>
+        <button id="sort"></button>
+      </div>
+      <div id="grid"></div>
+      <div id="empty" hidden><p></p><button class="primary">查看全部开场</button></div>
+    </section>
+    <noscript>请启用 JavaScript 后打开动画。</noscript>
+  </main>
+  <footer class="wrap">
+    <span>HoYoStudio · 非官方作品展示，原神相关素材归原权利人所有</span>
+    <a href="./LICENSES.txt" target="_blank" rel="noopener">组件许可</a>
+  </footer>
+  <dialog id="screen" aria-labelledby="title">
+    <div id="theater" tabindex="-1" autofocus>
+    <div class="player-head">
+      <span id="version"></span><h2 id="title"></h2>
+      <button id="share" title="复制当前开场链接" aria-label="复制当前开场链接"><i data-icon="Link2"></i></button>
+      <button id="close" title="关闭" aria-label="关闭"><i data-icon="X"></i></button>
+    </div>
+    <div id="stage">
+      <canvas aria-label="活动开场动画"></canvas>
+      <div id="end" hidden><span>开场已结束</span>
+        <button class="primary" id="again"><i data-icon="RotateCcw"></i>再看一次</button>
+      </div>
+      <div id="status" role="status" hidden><span id="message"></span>
+        <progress value="0" max="1" aria-label="开场下载进度"></progress>
+        <button class="primary" id="retry" hidden>重试</button>
+      </div>
+    </div>
+    <div class="player-controls">
+      <input id="seek" type="range" min="0" max="1" step=".01" value="0" aria-label="开场进度">
+      <div class="line">
+        <button id="prev" aria-label="上一场" title="上一场"><i data-icon="SkipBack"></i></button>
+        <button id="play" aria-label="播放"><i data-icon="Play"></i></button>
+        <button id="next" aria-label="下一场" title="下一场"><i data-icon="SkipForward"></i></button>
+        <output id="time" for="seek"></output>
+        <span class="spacer"></span>
+        <button id="replay" title="重播开场" aria-label="重播开场"><i data-icon="RotateCcw"></i><span>重播</span></button>
+        <button id="skip">跳过开场</button>
+        <select id="speed" aria-label="播放速度">
+          <option value=".5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option><option value="2">2×</option>
+        </select>
+        <button id="full" aria-label="全屏" title="全屏"><i data-icon="Maximize"></i></button>
+      </div>
+      <div id="modes" hidden></div>
+    </div>
+    </div>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+  <script type="module" src="./gallery-LCQWDUWR.js"></script>
+</body>
+</html>
